@@ -1,0 +1,57 @@
+@import "tailwindcss";
+
+@theme {
+  --color-background: #0a0a0a;
+  --color-foreground: #ededed;
+
+  /* Map Next.js font variables */
+  --font-inter: var(--font-inter);
+  --font-outfit: var(--font-outfit);
+  --font-comfortaa: var(--font-comfortaa);
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+}
+
+/* Custom Utilities */
+@layer utilities {
+  .glass-panel {
+    @apply bg-black/40 backdrop-blur-xl border-white/10 shadow-xl border;
+  }
+
+  .glass-card {
+    @apply bg-black/20 backdrop-blur-lg border-white/5 hover:bg-white/5 transition-all duration-300 border;
+  }
+
+  .btn-primary {
+    @apply bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-6 py-2 rounded-full transition-all duration-300 shadow-lg shadow-emerald-900/20 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-secondary {
+    @apply bg-white/10 hover:bg-white/20 text-white font-medium px-6 py-2 rounded-full transition-all duration-300 backdrop-blur-md active:scale-95;
+  }
+
+  .input-field {
+    @apply bg-black/30 border-white/10 rounded-lg px-4 py-2 text-sm focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/50 transition-all border;
+  }
+}
+
+/* Base Styles */
+@layer base {
+  body {
+    @apply bg-neutral-950 text-neutral-100 min-h-screen overflow-x-hidden font-sans selection:bg-emerald-500/30;
+  }
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-white/10 rounded-full hover:bg-white/20;
+}
