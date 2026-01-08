@@ -11,8 +11,6 @@ import {
     ImageResult
 } from './image-processing';
 import { loadImage } from './utils';
-import heic2any from 'heic2any';
-
 // Configuration interface combining both aspects
 export interface UnifiedProcessingConfig {
     colorAdjustment?: {
@@ -31,6 +29,7 @@ async function prepareImageSource(file: File): Promise<{ url: string; originalFi
     const isHeic = file.name.toLowerCase().endsWith('.heic') || file.name.toLowerCase().endsWith('.heif');
     if (isHeic) {
         try {
+            const heic2any = (await import('heic2any')).default;
             const convertedBlob = await heic2any({
                 blob: file,
                 toType: "image/jpeg",
