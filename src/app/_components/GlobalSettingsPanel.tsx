@@ -25,9 +25,9 @@ export default function GlobalSettingsPanel({
 }: Props) {
     const { t } = useLanguage();
 
-    const updateColor = (key: keyof GlobalSettings['color'], val: any) => {
-        onUpdate({ ...settings, color: { ...settings.color, [key]: val } });
-    };
+    // Color settings are hidden but enabled by default in MainApp state.
+    // We only expose Resize and basic Compress settings here.
+
     const updateResize = (key: keyof GlobalSettings['resize'], val: any) => {
         onUpdate({ ...settings, resize: { ...settings.resize, [key]: val } });
     };
@@ -36,7 +36,7 @@ export default function GlobalSettingsPanel({
     };
 
     return (
-        <div className="glass-panel rounded-2xl p-6 space-y-8 w-full">
+        <div className="glass-panel rounded-2xl p-6 space-y-6 w-full max-w-4xl mx-auto">
             <div className="flex items-center gap-3 border-b border-white/10 pb-4">
                 <div className="p-2 bg-emerald-500/20 rounded-lg text-emerald-400">
                     <Settings2 size={24} />
@@ -46,62 +46,9 @@ export default function GlobalSettingsPanel({
                 </h2>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
 
-                {/* 1. Color Transfer Settings */}
-                <div className={cn("space-y-4 p-4 rounded-xl transition-colors", !hasReference ? "opacity-50 grayscale" : "bg-white/5")}>
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2 text-emerald-300 font-semibold">
-                            <Sliders size={18} />
-                            <span>{t('sett_color_title')}</span>
-                        </div>
-                        <label className="relative inline-flex items-center cursor-pointer">
-                            <input
-                                type="checkbox"
-                                checked={settings.color.enabled}
-                                onChange={(e) => updateColor('enabled', e.target.checked)}
-                                disabled={!hasReference}
-                                className="sr-only peer"
-                            />
-                            <div className="w-9 h-5 bg-neutral-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500"></div>
-                        </label>
-                    </div>
-
-                    <div className="space-y-4 pt-2">
-                        <div>
-                            <div className="flex justify-between text-xs text-neutral-400 mb-1">
-                                <span>{t('sett_intensity')}</span>
-                                <span>{settings.color.intensity}</span>
-                            </div>
-                            <input
-                                type="range"
-                                min="0"
-                                max="100"
-                                value={settings.color.intensity}
-                                onChange={(e) => updateColor('intensity', Number(e.target.value))}
-                                disabled={!hasReference || !settings.color.enabled}
-                                className="w-full h-1.5 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-emerald-500"
-                            />
-                        </div>
-                        <div>
-                            <div className="flex justify-between text-xs text-neutral-400 mb-1">
-                                <span>{t('sett_shadow')}</span>
-                                <span>{settings.color.shadow}</span>
-                            </div>
-                            <input
-                                type="range"
-                                min="0"
-                                max="100"
-                                value={settings.color.shadow}
-                                onChange={(e) => updateColor('shadow', Number(e.target.value))}
-                                disabled={!hasReference || !settings.color.enabled}
-                                className="w-full h-1.5 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-emerald-500"
-                            />
-                        </div>
-                    </div>
-                </div>
-
-                {/* 2. Resize Settings */}
+                {/* 1. Resize Settings */}
                 <div className="space-y-4 p-4 rounded-xl bg-white/5">
                     <div className="flex items-center gap-2 text-blue-300 font-semibold">
                         <ImageIcon size={18} />
@@ -139,7 +86,7 @@ export default function GlobalSettingsPanel({
                     </div>
                 </div>
 
-                {/* 3. Compression Settings */}
+                {/* 2. Compression Settings (Simplified) */}
                 <div className="space-y-4 p-4 rounded-xl bg-white/5">
                     <div className="flex items-center gap-2 text-purple-300 font-semibold">
                         <FileOutput size={18} />
@@ -172,20 +119,9 @@ export default function GlobalSettingsPanel({
                             </div>
                         </div>
 
-                        <div>
-                            <label className="block text-xs text-neutral-400 mb-1">{t('card_quality')} ({(settings.compress.quality * 100).toFixed(0)}%)</label>
-                            <input
-                                type="range"
-                                min="0.1"
-                                max="1.0"
-                                step="0.05"
-                                value={settings.compress.quality}
-                                onChange={(e) => updateCompress('quality', Number(e.target.value))}
-                                className="w-full h-1.5 bg-neutral-700 rounded-lg appearance-none cursor-pointer accent-purple-500"
-                            />
-                        </div>
+                        {/* Quality Slider Removed */}
 
-                        <label className="flex items-center gap-2 cursor-pointer">
+                        <label className="flex items-center gap-2 cursor-pointer pt-2">
                             <input
                                 type="checkbox"
                                 checked={settings.compress.stripExif}

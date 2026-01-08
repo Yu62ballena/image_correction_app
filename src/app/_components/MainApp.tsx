@@ -11,7 +11,7 @@ import UploadArea from './UploadArea';
 import GlobalSettingsPanel from './GlobalSettingsPanel';
 import ImageCard from './ImageCard';
 import JSZip from 'jszip';
-import { Download, RefreshCw } from 'lucide-react';
+import { Download, RefreshCw, X, Trash2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export default function MainApp() {
@@ -41,10 +41,8 @@ export default function MainApp() {
 
     // -- Handlers --
 
-    // 1. Reference Upload (Callback from ReferenceImageUpload with stats)
     const handleReferenceUpload = useCallback((file: File, stats: ColorStats) => {
         const url = URL.createObjectURL(file);
-        // Explicitly verify stats validness if needed, but we trust component.
         setReferenceFile({ file, url });
         setReferenceStats(stats);
     }, []);
@@ -55,17 +53,23 @@ export default function MainApp() {
         setReferenceStats(null);
     }, [referenceFile]);
 
-    // 2. Target Upload
     const handleTargetUpload = useCallback((files: File[]) => {
         const newItems: UnifiedImageItem[] = files.map(f => ({
             id: crypto.randomUUID(),
             file: f,
             originalUrl: URL.createObjectURL(f),
             name: f.name,
+            colorAdjustment: {
+                enabled: settings.color.enabled,
+                intensity: settings.color.intensity,
+                shadow: settings.color.shadow
+            },
             processing: {
                 quality: settings.compress.quality,
                 format: settings.compress.format,
-                stripExif: settings.compress.stripExif
+                stripExif: settings.compress.stripExif,
+                targetWidth: settings.resize.width,
+                maxKB: settings.compress.maxKB
             },
             status: 'pending',
             resultUrl: null,
@@ -76,17 +80,18 @@ export default function MainApp() {
             height: 0
         }));
         setTargets(prev => [...prev, ...newItems]);
-    }, [settings]); // Depend on settings to init defaults? Or just use global at process time? 
-    // Current implementation uses global at process time, but initializes local config just in case we add per-item edit later.
+    }, [settings]);
 
-    // 3. Process All
+    // Process All (Batch)
     const startProcessing = async () => {
+        // Only process pending items? Or all? Usually Start means Start All.
+        // But we might have mixed states. Let's process ALL specific items again.
+        // Or filter pending? Let's process everything to apply current Global Settings.
         if (targets.length === 0) return;
         setIsProcessing(true);
         setGlobalProgress(0);
 
-        // Prepare Config
-        const configTemplate: UnifiedProcessingConfig = {
+        const globalConfig: UnifiedProcessingConfig = {
             colorAdjustment: {
                 enabled: settings.color.enabled && !!referenceStats,
                 referenceStats: referenceStats,
@@ -104,20 +109,14 @@ export default function MainApp() {
 
         let processedCount = 0;
 
-        // Set all to processing (UI feedback)
-        setTargets(prev => prev.map(t => t.status === 'done' ? t : { ...t, status: 'processing', errorMessage: undefined }));
+        // Set all to processing
+        setTargets(prev => prev.map(t => ({ ...t, status: 'processing', errorMessage: undefined })));
 
-        // Process sequentially to avoid browser crash on many large images
         for (let i = 0; i < targets.length; i++) {
             const item = targets[i];
 
-            // Skip if already done? 
-            // User might want to re-run with new settings.
-            // We assume "Start" button click means "Apply current settings to all".
-            // So we process EVERYTHING again.
-
             try {
-                const result = await processImageUnified(item.file, configTemplate);
+                const result = await processImageUnified(item.file, globalConfig);
 
                 setTargets(prev => prev.map(t => t.id === item.id ? {
                     ...t,
@@ -127,6 +126,16 @@ export default function MainApp() {
                     resultSize: result.blob.size,
                     width: result.width,
                     height: result.height,
+                    processing: {
+                        ...t.processing,
+                        quality: result.quality
+                    },
+                    colorAdjustment: {
+                        ...t.colorAdjustment!,
+                        enabled: globalConfig.colorAdjustment?.enabled ?? false,
+                        intensity: globalConfig.colorAdjustment?.intensity ?? 50,
+                        shadow: globalConfig.colorAdjustment?.shadow ?? 50
+                    }
                 } : t));
 
             } catch (err) {
@@ -140,11 +149,68 @@ export default function MainApp() {
 
             processedCount++;
             setGlobalProgress(Math.round((processedCount / targets.length) * 100));
-            await new Promise(r => setTimeout(r, 10)); // Yield a bit
+            await new Promise(r => setTimeout(r, 10)); // Yield
         }
 
         setIsProcessing(false);
+
+        // Scroll to results if needed
+        // window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }); // Optional
     };
+
+    // Individual Update & Reprocess
+    const handleUpdateImage = useCallback(async (id: string, updates: Partial<UnifiedImageItem>) => {
+        setTargets(prev => prev.map(t => {
+            if (t.id !== id) return t;
+            return { ...t, ...updates, status: 'processing' };
+        }));
+
+        const currentItem = targets.find(t => t.id === id);
+        if (!currentItem) return;
+
+        const newItemState = { ...currentItem, ...updates };
+
+        try {
+            const config: UnifiedProcessingConfig = {
+                colorAdjustment: {
+                    enabled: newItemState.colorAdjustment?.enabled ?? (settings.color.enabled && !!referenceStats),
+                    referenceStats: referenceStats,
+                    intensity: newItemState.colorAdjustment?.intensity ?? settings.color.intensity,
+                    shadow: newItemState.colorAdjustment?.shadow ?? settings.color.shadow
+                },
+                output: {
+                    targetWidth: (newItemState.processing.targetWidth && newItemState.processing.targetWidth > 0)
+                        ? newItemState.processing.targetWidth
+                        : settings.resize.width,
+
+                    quality: newItemState.processing.quality,
+                    format: newItemState.processing.format,
+                    maxKB: 0, // Performance: Disable binary search during manual slider adjustment. We prioritize the user-selected quality.
+                    stripExif: newItemState.processing.stripExif
+                }
+            };
+
+            const result = await processImageUnified(newItemState.file, config);
+
+            setTargets(prev => prev.map(t => t.id === id ? {
+                ...t,
+                status: 'done',
+                resultBlob: result.blob,
+                resultUrl: URL.createObjectURL(result.blob),
+                resultSize: result.blob.size,
+                width: result.width,
+                height: result.height,
+                processing: {
+                    ...t.processing,
+                    quality: result.quality
+                }
+            } : t));
+
+        } catch (e) {
+            console.error("Reprocess failed", e);
+            setTargets(prev => prev.map(t => t.id === id ? { ...t, status: 'error' } : t));
+        }
+    }, [targets, referenceStats, settings]);
 
     const handleReset = () => {
         clearReference();
@@ -154,17 +220,14 @@ export default function MainApp() {
         });
         setTargets([]);
         setIsResetModalOpen(false);
-        // Scroll top
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
     const handleDownloadZip = async () => {
         if (isZipping) return;
         setIsZipping(true);
-
         try {
             const zip = new JSZip();
-            // Add processed files
             let count = 0;
             targets.forEach(t => {
                 if (t.resultBlob) {
@@ -181,7 +244,6 @@ export default function MainApp() {
                 link.href = URL.createObjectURL(content);
                 link.download = "processed_images.zip";
                 link.click();
-                URL.revokeObjectURL(link.href);
             }
         } catch (e) {
             console.error("Zip failed", e);
@@ -202,71 +264,78 @@ export default function MainApp() {
         });
     };
 
-    // Check if we have processed results
+    const pendingTargets = targets.filter(t => t.status === 'pending');
+    const processedTargets = targets.filter(t => t.status !== 'pending');
+    // Note: 'processing' items are usually treated as processed regarding UI placement, 
+    // but if we are in initial batch, they might be better hidden or shown in results area.
+    // Actually, 'processing' state during initial batch -> show in results area to see progress.
+    // So 'pending' -> Input List. 'processing', 'done', 'error' -> Result List.
+
     const hasResults = targets.some(t => t.status === 'done');
 
     return (
         <div className="min-h-screen pb-32">
             <Header />
 
-            <main className="max-w-7xl mx-auto px-4 md:px-8 pt-24 space-y-8">
+            <main className="max-w-6xl mx-auto px-4 md:px-8 pt-24 space-y-12">
                 {/* Intro */}
-                <div className="text-center space-y-2 mb-8">
+                <div className="text-center space-y-2">
                     <h2 className="text-3xl md:text-4xl font-bold text-white tracking-tight">{t('header_subtitle')}</h2>
-                    <p className="text-neutral-400">{t('menu_client_side')}</p>
+                    <p className="text-neutral-400 max-w-2xl mx-auto">{t('menu_client_side')}</p>
                 </div>
 
-                {/* Top Section: Ref & Upload */}
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start">
-                    {/* Left: Reference (4 cols) */}
-                    <div className="md:col-span-4 space-y-4">
-                        <ReferenceImageUpload
-                            image={referenceFile}
-                            onUpload={handleReferenceUpload}
-                            onClear={clearReference}
-                        />
+                {/* 1. INPUT AREA */}
+                <section className="space-y-6">
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start">
+                        <div className="md:col-span-4 space-y-4">
+                            <ReferenceImageUpload
+                                image={referenceFile}
+                                onUpload={handleReferenceUpload}
+                                onClear={clearReference}
+                            />
+                        </div>
+                        <div className="md:col-span-8 space-y-4">
+                            <div className="flex items-center justify-between">
+                                <h2 className="text-sm font-bold text-neutral-300 uppercase tracking-widest pl-1">
+                                    {t('targetTitle')}
+                                </h2>
+                                {targets.length > 0 && (
+                                    <button onClick={() => setTargets([])} className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1">
+                                        <Trash2 size={12} /> Clear All
+                                    </button>
+                                )}
+                            </div>
 
-                        {/* Note: Color settings are in GlobalPanel, but maybe we want a hint here? */}
-                        {/* No, stick to panel */}
-                    </div>
+                            <UploadArea onUpload={handleTargetUpload} />
 
-                    {/* Right: Targets (8 cols) */}
-                    <div className="md:col-span-8 space-y-4">
-                        <div className="flex items-center justify-between">
-                            <h2 className="text-sm font-semibold text-neutral-300 uppercase tracking-wide">
-                                {t('targetTitle')} {targets.length > 0 && <span className="text-emerald-400">({targets.length} {t('targetCount')})</span>}
-                            </h2>
-                            {targets.length > 0 && (
-                                <button onClick={() => setTargets([])} className="text-xs text-red-400 hover:text-red-300">
-                                    Clear All
-                                </button>
+                            {/* Pending List (Small Cards) */}
+                            {pendingTargets.length > 0 && (
+                                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 pt-2">
+                                    {pendingTargets.map(t => (
+                                        <div key={t.id} className="bg-white/5 border border-white/5 rounded-lg p-2 flex items-center gap-3 relative group">
+                                            <div className="w-10 h-10 rounded overflow-hidden bg-black/50 shrink-0">
+                                                <img src={t.originalUrl} className="w-full h-full object-cover opacity-70" />
+                                            </div>
+                                            <div className="min-w-0 flex-1">
+                                                <p className="text-xs text-neutral-300 truncate font-mono">{t.name}</p>
+                                                <p className="text-[10px] text-neutral-500">{Math.round(t.originalSize / 1024)} KB</p>
+                                            </div>
+                                            <button
+                                                onClick={() => removeTarget(t.id)}
+                                                className="absolute top-1 right-1 p-1 bg-black/50 rounded-full opacity-0 group-hover:opacity-100 transition-opacity text-white hover:bg-red-500"
+                                            >
+                                                <X size={10} />
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
                             )}
                         </div>
-
-                        {/* Target List or Upload Area */}
-                        {targets.length === 0 ? (
-                            <UploadArea onUpload={handleTargetUpload} />
-                        ) : (
-                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 max-h-[480px] overflow-y-auto pr-2 custom-scrollbar p-1">
-                                {targets.map(item => (
-                                    <ImageCard
-                                        key={item.id}
-                                        item={item}
-                                        onChange={() => { }}
-                                        onRemove={removeTarget}
-                                    />
-                                ))}
-                                <div className="aspect-[4/3] h-full">
-                                    <UploadArea onUpload={handleTargetUpload} compact />
-                                </div>
-                            </div>
-                        )}
                     </div>
-                </div>
+                </section>
 
-                {/* Middle: Settings Panel */}
-                {/* Sticky is nice but mobile considerations? */}
-                <div className="sticky top-20 z-40">
+                {/* 2. GLOBAL SETTINGS & START */}
+                <section>
                     <GlobalSettingsPanel
                         settings={settings}
                         onUpdate={setSettings}
@@ -275,9 +344,33 @@ export default function MainApp() {
                         hasReference={!!referenceFile}
                         hasTargets={targets.length > 0}
                     />
-                </div>
+                </section>
 
-                {/* Processing Progress Bar */}
+                {/* 3. RESULTS AREA */}
+                {processedTargets.length > 0 && (
+                    <section className="space-y-8 animate-in fade-in slide-in-from-bottom-8 duration-700">
+                        <div className="flex items-center gap-4">
+                            <h2 className="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-emerald-200 to-teal-400">
+                                Conversion Results
+                            </h2>
+                            <div className="h-px bg-white/10 flex-1" />
+                        </div>
+
+                        <div className="space-y-12">
+                            {processedTargets.map((item, idx) => (
+                                <ImageCard
+                                    key={item.id}
+                                    item={item}
+                                    onChange={handleUpdateImage}
+                                    onRemove={removeTarget}
+                                    index={idx}
+                                />
+                            ))}
+                        </div>
+                    </section>
+                )}
+
+                {/* Progress Bar */}
                 {isProcessing && (
                     <div className="fixed top-0 left-0 w-full h-1 z-[60] bg-neutral-900/50">
                         <div
@@ -288,41 +381,41 @@ export default function MainApp() {
                 )}
             </main>
 
-            {/* Floating Action Bar (FAB) */}
+            {/* FAB (Download All) */}
             {hasResults && (
                 <div className="fixed bottom-8 left-0 right-0 px-4 flex justify-center z-40 pointer-events-none">
-                    <div className="bg-black/60 backdrop-blur-xl border border-white/20 shadow-2xl rounded-2xl p-2 md:p-3 pointer-events-auto flex items-center gap-3 md:gap-4 animate-slide-up">
+                    <div className="bg-black/80 backdrop-blur-xl border border-emerald-500/30 shadow-2xl rounded-2xl p-2 pointer-events-auto flex items-center gap-2 animate-slide-up">
 
-                        <div className="px-4 text-sm font-bold text-white/80 hidden md:block">
-                            <span className="text-xs text-gray-400 block mb-0.5">STATUS</span>
-                            <span className="text-emerald-400">●</span> {targets.filter(t => t.status === 'done').length} / {targets.length} {t('statusDone')}
+                        <div className="px-4 text-sm font-bold text-white/80 hidden sm:block border-r border-white/10 pr-4 mr-2">
+                            <span className="text-emerald-400">{targets.filter(t => t.status === 'done').length}</span>
+                            <span className="text-neutral-500 mx-1">/</span>
+                            <span className="text-neutral-400">{targets.length}</span>
                         </div>
 
                         <button
                             onClick={handleDownloadZip}
                             disabled={isZipping}
                             className={cn(
-                                "bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-3 px-8 rounded-xl flex items-center gap-2 transition-all shadow-lg shadow-emerald-900/40 active:scale-95",
+                                "btn-primary py-2.5 px-6 flex items-center gap-2 shadow-lg shadow-emerald-900/40 active:scale-95",
                                 isZipping && "opacity-50 cursor-wait"
                             )}
                         >
                             {isZipping ? (
                                 <>
-                                    <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                                    Zip...
+                                    <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                                    Zipping...
                                 </>
                             ) : (
                                 <>
-                                    <Download className="w-5 h-5 mb-0.5" />
-                                    {t('btnDownloadZip')}
+                                    <Download className="w-4 h-4" />
+                                    Download All (ZIP)
                                 </>
                             )}
                         </button>
 
-                        {/* Reset Button */}
                         <button
                             onClick={() => setIsResetModalOpen(true)}
-                            className="bg-white/5 hover:bg-white/10 text-white p-3.5 rounded-xl border border-white/10 transition-all hover:scale-105 active:scale-95"
+                            className="p-2.5 rounded-xl text-neutral-400 hover:text-white hover:bg-white/10 transition-all border border-transparent hover:border-white/10"
                             title={t('btnReset')}
                         >
                             <RefreshCw className="w-5 h-5" />
@@ -331,7 +424,7 @@ export default function MainApp() {
                 </div>
             )}
 
-            {/* Reset Confirmation Modal */}
+            {/* Reset Modal */}
             {isResetModalOpen && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
                     <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setIsResetModalOpen(false)} />
@@ -361,9 +454,9 @@ export default function MainApp() {
             )}
 
             {/* Footer */}
-            <footer className="w-full py-8 text-center border-t border-white/5 bg-black/20 backdrop-blur-sm">
+            <footer className="w-full py-8 text-center border-t border-white/5 bg-black/20 backdrop-blur-sm mt-24">
                 <p className="font-medium text-sm text-neutral-500">
-                    © 2025 Photo Processor | Privacy-first, client-side processing
+                    © 2025 Photo Processor
                 </p>
             </footer>
         </div>
